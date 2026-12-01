@@ -177,3 +177,58 @@ class TextExtractorTests(SimpleTestCase):
     def test_hindi_digits_in_text(self):
         result = TextExtractor().extract("MRP ₹ १२०")
         self.assertIn("120", result.get("mrp").value)
+
+
+class RealLabelParserTests(SimpleTestCase):
+    """Text as Tesseract actually read it from real packs (Patanjali, Lay's), warts included."""
+
+    def test_multipack_net_quantity_uses_the_total(self):
+        found = parsers.find_net_quantity("Net Weight: 4 N x 125 g = 500 g\n(When Packed)")
+        self.assertEqual(parsers.split_quantity(found), (Decimal("500"), "g"))
+        # OCR dropped the spaces
+        self.assertEqual(parsers.split_quantity(parsers.find_net_quantity("Net Weight 4Nx125g=500g")),
+                         (Decimal("500"), "g"))
+
+    def test_multipack_without_a_printed_total_is_multiplied(self):
+        self.assertEqual(parsers.split_quantity("Net Wt. 4 x 125 g"), (Decimal("500"), "g"))
+
+    def test_net_quantity_after_ocr_semicolon(self):
+        self.assertEqual(parsers.split_quantity(parsers.find_net_quantity("Net Quantity; 1.3 kg")),
+                         (Decimal("1.3"), "kg"))
+
+    def test_n_qty_caption_is_a_net_quantity_keyword(self):
+        self.assertTrue(parsers.mentions_net_quantity("N. QTY:\nB. NO:"))
+        self.assertIsNone(parsers.find_net_quantity("N. QTY:\nB. NO:"))
+
+    def test_best_before_with_a_number_in_words(self):
+        self.assertIsNotNone(parsers.find_best_before("“BEST BEFORE FOUR MONTHS FROM MANUFACTURE”"))
+
+    def test_toll_free_with_spaced_digits(self):
+        self.assertEqual(parsers.find_phone("OR CALL US AT 1800 22 4020"), "1800 22 4020")
+
+    def test_manufacturer_address_with_spaced_dash_and_pin(self):
+        text = ("Marketed By: PEPSICO INDIA HOLDINGS PVT. LTD.,\nLevel 3 to 5, Pioneer Square, Sector 62,\n"
+                "Near Golf Course Extension Road,\nGurugram - 122101, Haryana, India.")
+        self.assertTrue(parsers.has_pin_code(parsers.find_manufacturer(text)))
+
+    def test_manufacturer_address_line_starting_with_a_unit_label(self):
+        text = ("Manufactured by: PATANJALI AYURVED LTD.\nFor mfg. unit address, read the first character\n"
+                "A) Unit-III, Patanjali Food Park, Vill.-Padartha,\nLaksar Road, Haridwar-249404, Uttarakhand")
+        self.assertTrue(parsers.has_pin_code(parsers.find_manufacturer(text)))
+
+    def test_mkt_abbreviation_is_a_maker_keyword(self):
+        self.assertIsNotNone(parsers.find_manufacturer("Mkt. by: DABUR INDIA LIMITED, Delhi 110001"))
+
+    def test_a_product_of_a_company_is_not_a_country(self):
+        self.assertIsNone(parsers.find_country_of_origin("A product of Patanjali Ayurved"))
+        self.assertIsNotNone(parsers.find_country_of_origin("Product of Thailand"))
+        self.assertIsNotNone(parsers.find_country_of_origin("MADE IN BHARAT"))
+
+    def test_blank_captions_are_noticed(self):
+        self.assertTrue(parsers.mentions_mrp("#MRP (INCL. OF ALL TAXES)"))
+        self.assertTrue(parsers.mentions_mfg_date("B Batch No., # Mfg. Date, & MRP"))
+        self.assertTrue(parsers.mentions_mfg_date("B. NO\nMFD"))
+        self.assertTrue(parsers.mentions_unit_sale_price("USP (incl. of all taxes)"))
+
+    def test_manufacturer_licence_line_is_not_a_date_caption(self):
+        self.assertFalse(parsers.mentions_mfg_date("Mfg. Lic. No.: Uttra.Ayu-181/2009\nMfd. By: PEPSICO"))

@@ -261,3 +261,59 @@ class DocumentsTabTests(TestCase):
 
     def test_unknown_document_is_404(self):
         self.assertEqual(self.client.get("/documents/not-a-real-doc/").status_code, 404)
+
+
+class StampedFieldCaptionTests(SimpleTestCase):
+    """Packs often print only the caption ("MFD:", "MRP") and stamp the value later. That is
+    a question for a person, not a Fail; a label with no caption at all still fails."""
+
+    @staticmethod
+    def result_with_text(text):
+        return ExtractionResult(raw_text=text, fields={})
+
+    def test_blank_net_quantity_caption_is_cannot_determine(self):
+        result = self.result_with_text("N. QTY:\nB. NO:")
+        self.assertEqual(checks.check_net_quantity_declared(result).verdict, Verdict.CANNOT_DETERMINE)
+
+    def test_blank_mfd_caption_is_cannot_determine(self):
+        self.assertEqual(checks.check_manufacture_date(self.result_with_text("MFD:")).verdict,
+                         Verdict.CANNOT_DETERMINE)
+
+    def test_blank_mrp_caption_is_cannot_determine(self):
+        result = self.result_with_text("#MRP (INCL. OF ALL TAXES)")
+        self.assertEqual(checks.check_mrp(result).verdict, Verdict.CANNOT_DETERMINE)
+
+    def test_blank_usp_caption_is_cannot_determine(self):
+        result = self.result_with_text("USP (incl. of all taxes)")
+        self.assertEqual(checks.check_unit_sale_price(result).verdict, Verdict.CANNOT_DETERMINE)
+
+    def test_no_caption_at_all_still_fails(self):
+        result = self.result_with_text("Ingredients: wheat flour, sugar")
+        self.assertEqual(checks.check_net_quantity_declared(result).verdict, Verdict.FAIL)
+        self.assertEqual(checks.check_manufacture_date(result).verdict, Verdict.FAIL)
+        self.assertEqual(checks.check_mrp(result).verdict, Verdict.FAIL)
+        self.assertEqual(checks.check_unit_sale_price(result).verdict, Verdict.FAIL)
+
+
+class RealLabelEndToEndTests(SimpleTestCase):
+    """OCR text taken from a real Patanjali back panel, run through extractor + rules."""
+
+    TEXT = (
+        "Net Weight: 4Nx125g=500g\nB Batch No., # Mfg. Date, & MRP; USP (incl of all taxes)\n"
+        "EXPIRY DATE: 24 MONTHS FROM THE DATE OF MFG.\n"
+        "For feedback and complaints write to: The consumer care manager,\n"
+        "Customer Care Toll Free No.: 18001804108\n"
+        "Manufactured by: PATANJALI AYURVED LTD.\nFor mfg. unit address, read the first character\n"
+        "A) Unit-III, Patanjali Food Park, Vill.-Padartha,\nLaksar Road, Haridwar-249404, Uttarakhand (INDIA)\n"
+        "A product of Patanjali Ayurved"
+    )
+
+    def test_verdicts(self):
+        result = TextExtractor().extract(self.TEXT)
+        got = {code: run_rule(code, result).verdict for code in
+               ["R01", "R03", "R04", "R05", "R06", "R07", "R09", "R10"]}
+        self.assertEqual(got, {
+            "R01": Verdict.PASS, "R03": Verdict.PASS, "R04": Verdict.PASS,
+            "R05": Verdict.CANNOT_DETERMINE, "R06": Verdict.CANNOT_DETERMINE,
+            "R07": Verdict.PASS, "R09": Verdict.CANNOT_DETERMINE, "R10": Verdict.PASS,
+        })

@@ -1,7 +1,10 @@
 """One small function per rule. Each takes an ExtractionResult and returns a RuleOutcome."""
 import re
 
-from extraction.parsers import has_pin_code, split_quantity, split_unit_sale_price
+from extraction.parsers import (
+    has_pin_code, mentions_mfg_date, mentions_mrp, mentions_net_quantity, mentions_unit_sale_price,
+    split_quantity, split_unit_sale_price,
+)
 
 from .registry import register
 from .units import BIG_UNIT_THRESHOLD, NON_STANDARD, describe
@@ -32,6 +35,10 @@ def check_net_quantity_declared(result):
     """The label must declare the net quantity, e.g. 'Net Wt. 250 g'."""
     found = result.get("net_quantity")
     if found is None:
+        if mentions_net_quantity(result.raw_text):
+            # Caption printed but no value read: it may be stamped on at packing, or the OCR missed it.
+            return RuleOutcome(Verdict.CANNOT_DETERMINE, "A net quantity caption is printed but no value was "
+                                                         "read (stamped at packing, or unreadable). Check the pack.")
         return RuleOutcome(Verdict.FAIL, "No net quantity (number with unit) found.")
     return RuleOutcome(Verdict.PASS, "Net quantity declared.", {"net_quantity": found.value})
 
@@ -50,6 +57,9 @@ def check_manufacture_date(result):
             "Only a packing date was found; the rule asks for the month/year of manufacture. Check manually.",
             {"packed_date": packed.value},
         )
+    if mentions_mfg_date(result.raw_text):
+        return RuleOutcome(Verdict.CANNOT_DETERMINE, "A manufacture-date caption is printed but no date was read "
+                                                     "(often stamped at packing). Check the pack.")
     return RuleOutcome(Verdict.FAIL, "No month/year of manufacture found.")
 
 
@@ -58,6 +68,9 @@ def check_mrp(result):
     """MRP must be present, in rupees, and stated as inclusive of all taxes."""
     mrp = result.get("mrp")
     if mrp is None:
+        if mentions_mrp(result.raw_text):
+            return RuleOutcome(Verdict.CANNOT_DETERMINE, "An MRP caption is printed but no amount was read "
+                                                         "(often stamped at packing). Check the pack.")
         return RuleOutcome(Verdict.FAIL, "No MRP found.")
     evidence = {"mrp": mrp.value}
     if not _CURRENCY.search(mrp.value):
@@ -156,6 +169,9 @@ def check_unit_sale_price(result):
     if usp is None:
         if quantity and quantity[0] == "number" and quantity[1] == 1:
             return RuleOutcome(Verdict.PASS, "Not required: a single item, so MRP equals the unit sale price.")
+        if mentions_unit_sale_price(result.raw_text):
+            return RuleOutcome(Verdict.CANNOT_DETERMINE, "A unit sale price caption is printed but no amount was "
+                                                         "read (often stamped at packing). Check the pack.")
         return RuleOutcome(Verdict.FAIL, "No unit sale price found (only combination, group or multi-piece "
                                          "packs are exempt).")
     evidence = {"unit_sale_price": usp.value}

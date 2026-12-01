@@ -6,7 +6,7 @@ language means adding one string here, not touching the parser code.
 """
 
 # --- Who made / packed / imported it (R01) ---
-MAKER_VERBS = ["manufactured", "marketed", "packed", "packaged", "imported", r"mfd\.?", r"mfg\.?"]
+MAKER_VERBS = ["manufactured", "marketed", "packed", "packaged", "imported", r"mfd\.?", r"mfg\.?", r"mktd?\.?"]
 MAKER_HINDI = ["निर्माता", "पैकर", "आयातक", "विपणनकर्ता"]
 
 # --- Imported product signal (R08) ---
@@ -24,6 +24,7 @@ GENERIC_NAME = [
 NET_QUANTITY = [
     r"net\s*(?:qty|quantity|wt|weight|content|contents|vol|volume)",
     "शुद्ध\\s*मात्रा", "निवल\\s*मात्रा", "शुद्ध\\s*वजन",
+    r"\bn\.?\s*qty",  # "N. QTY:" printed above a blank box on some chip packs
 ]
 # Units as they appear on labels, longest first so "ml" is tried before "m".
 # Whether a unit is a *standard* one is decided by rule R04, not here.
@@ -50,6 +51,11 @@ BEST_BEFORE = [
     r"best\s*before", r"use\s*by", r"use\s*before", r"expiry(?:\s*date)?", r"exp\.?(?:\s*date)?",
     "उपयोग\\s*की\\s*अंतिम\\s*तिथि", "समाप्ति\\s*तिथि", "पहले\\s*उपयोग\\s*करें",
 ]
+# Some labels spell the shelf life out: "Best before FOUR MONTHS from manufacture".
+NUMBER_WORDS = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve", r"eighteen", r"twenty[\s-]*four", r"thirty[\s-]*six",
+]
 DURATION_UNITS = [r"months?", r"days?", r"years?", r"weeks?", "माह", "महीने", "दिन", "वर्ष", "सप्ताह"]
 
 # --- Price (R06, R09) ---
@@ -68,7 +74,19 @@ CONSUMER_CARE = [
 ]
 
 # --- Country of origin (R08) ---
-COUNTRY_OF_ORIGIN = [r"country\s*of\s*origin", r"made\s*in", r"product\s*of", "मूल\\s*देश", "उद्गम\\s*देश"]
+# An explicit "Country of origin:" heading takes any value. "Made in" / "Product of" are only
+# trusted when a country name follows, so "A product of Patanjali Ayurved" is not read as a country.
+COUNTRY_LABEL = [r"country\s*of\s*origin", "मूल\\s*देश", "उद्गम\\s*देश"]
+COUNTRY_PHRASE = [r"made\s*in", r"product\s*of"]
+COUNTRY_NAMES = [
+    "india", "bharat", "china", "usa", r"u\.s\.a\.?", r"united\s*states", "uk", r"united\s*kingdom",
+    "thailand", "malaysia", "indonesia", "vietnam", "singapore", "uae", r"united\s*arab\s*emirates",
+    "japan", "korea", "germany", "france", "italy", "switzerland", "australia", r"new\s*zealand",
+    r"sri\s*lanka", "bangladesh", "nepal", "turkey", "egypt", "brazil", "canada", "spain", "netherlands",
+    "belgium", "taiwan", r"hong\s*kong", "philippines", "pakistan", "russia", r"south\s*africa", "mexico",
+    "argentina", r"saudi\s*arabia", "oman", "iran", "ireland", "poland", "denmark", "sweden",
+    "भारत", "चीन",
+]
 
 
 def any_of(fragments):

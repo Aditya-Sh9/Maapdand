@@ -4,9 +4,9 @@ import re
 from decimal import Decimal
 
 from .keywords import (
-    BEST_BEFORE, CONSUMER_CARE, COUNTRY_OF_ORIGIN, CURRENCY, DATE_WORDS, DURATION_UNITS,
+    BEST_BEFORE, CONSUMER_CARE, COUNTRY_LABEL, COUNTRY_NAMES, COUNTRY_PHRASE, CURRENCY, DATE_WORDS, DURATION_UNITS,
     GENERIC_NAME, IMPORTED, MAKER_HINDI, MAKER_VERBS, MFG_DATE, MONTHS, MRP, NET_QUANTITY,
-    PACKED_DATE, PER, QUANTITY_QUALIFIERS, TAX_NOTE, UNIT_SALE_PRICE, UNITS, any_of,
+    NUMBER_WORDS, PACKED_DATE, PER, QUANTITY_QUALIFIERS, TAX_NOTE, UNIT_SALE_PRICE, UNITS, any_of,
 )
 
 # Label text may use Devanagari digits; turn them into 0-9 before any matching.
@@ -30,7 +30,7 @@ _MANUFACTURER = re.compile(
     r"(?:" + any_of(MAKER_VERBS)
     + r"(?:\s*(?:and|&)\s*" + any_of(MAKER_VERBS) + r")?\s+by"
     + r"|" + any_of(MAKER_HINDI) + r")"
-    + r"[\s:\-]*.{0,200}",  # keyword plus the next ~200 chars, which should hold name + address
+    + r"[\s:;\-]*.{0,300}",  # keyword plus the next ~300 chars, which should hold name + address
     _FLAGS,
 )
 
@@ -38,12 +38,18 @@ _IMPORTED = re.compile(any_of(IMPORTED), _FLAGS)
 
 _GENERIC_NAME = re.compile(any_of(GENERIC_NAME) + _SEP + _LINE_VALUE, _FLAGS)
 
+# Multipack: "4 N x 125 g = 500 g" (OCR may drop the spaces). The optional pieces are the
+# "4 N x" count in front and the "= 500 g" total behind.
+_COUNT_TIMES = r"\d+\s*(?:n|nos?|pcs?)?\s*[x×]\s*"
+_TOTAL = r"(?:\s*=\s*" + _NUMBER + r"\s*" + _UNIT + r")?"
 _NET_QUANTITY = re.compile(
     # An optional "approx." / "min." may sit before the number: the quantity is still declared
-    # (R03 passes) and R04 separately fails the qualifier.
-    any_of(NET_QUANTITY) + r"\.?\s*[:\-]?\s*(?:" + any_of(QUANTITY_QUALIFIERS) + r"\s*)?" + _NUMBER + r"\s*" + _UNIT,
+    # (R03 passes) and R04 separately fails the qualifier. OCR often turns ":" into ";".
+    any_of(NET_QUANTITY) + r"\.?\s*[:;\-]?\s*(?:" + any_of(QUANTITY_QUALIFIERS) + r"\s*)?"
+    + r"(?:" + _COUNT_TIMES + r")?" + _NUMBER + r"\s*" + _UNIT + _TOTAL,
     _FLAGS,
 )
+_MULTIPACK = re.compile(r"(\d+)\s*(?:n|nos?|pcs?)?\s*[x×]\s*(" + _NUMBER + r")\s*(" + _UNIT + r")", _FLAGS)
 _AMOUNT_AND_UNIT = re.compile(r"(" + _NUMBER + r")\s*(" + _UNIT + r")", _FLAGS)
 
 # "Net Wt. approx. 250 g": a forbidden qualifier within a few characters of the keyword.
@@ -68,7 +74,7 @@ _PACKED_DATE = _date_pattern(PACKED_DATE)
 _BEST_BEFORE = re.compile(
     any_of(BEST_BEFORE) + _SEP
     + r"(?:" + _DATE
-    + r"|\d+\s*" + any_of(DURATION_UNITS) + _NO_LETTER_AFTER  # "6 months"
+    + r"|(?:\d+|" + any_of(NUMBER_WORDS) + r")\s*" + any_of(DURATION_UNITS) + _NO_LETTER_AFTER  # "6 months"
     + r"(?:\s*from\s*(?:the\s*)?(?:date\s*of\s*)?(?:mfg|mfd|manufacture|manufacturing|packing|packed|pkd)\.?)?)",
     _FLAGS,
 )
@@ -103,12 +109,24 @@ _EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 _PHONE = re.compile(
     r"(?<!\d)(?:"
     r"(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}"  # mobile: 98765 43210, +91-9876543210
-    r"|1800[\s\-]?\d{3}[\s\-]?\d{3,4}"  # toll free: 1800-123-4567
+    r"|1800[\s\-]?\d{2,3}[\s\-]?\d{3,4}"  # toll free: 1800-123-4567, 1800 22 4020
     r"|0\d{2,4}[\s\-]\d{6,8}"  # landline with STD code: 022-12345678
     r")(?!\d)"
 )
 
-_COUNTRY_OF_ORIGIN = re.compile(any_of(COUNTRY_OF_ORIGIN) + _SEP + _LINE_VALUE, _FLAGS)
+_COUNTRY_OF_ORIGIN = re.compile(
+    any_of(COUNTRY_LABEL) + _SEP + _LINE_VALUE
+    + r"|" + any_of(COUNTRY_PHRASE) + _SEP + any_of(COUNTRY_NAMES) + _NO_LETTER_AFTER,
+    _FLAGS,
+)
+
+# A caption with no value after it (e.g. "MFD:" above an empty box). Many packs get the date,
+# price and quantity stamped on at packing, so the printed photo shows only the caption.
+_MRP_CAPTION = re.compile(any_of(MRP), _FLAGS)
+# "MFD:", "Mfg. Date", or "MFD" alone on a line; but not "Mfd. By" or "Mfg. Lic. No.".
+_MFG_CAPTION = re.compile(r"\b(?:mfg|mfd)\.?[ \t]*(?:date\b|:|$)|date\s*of\s*manufacture|निर्माण", _FLAGS | re.MULTILINE)
+_QTY_CAPTION = re.compile(any_of(NET_QUANTITY), _FLAGS)
+_USP_CAPTION = re.compile(any_of(UNIT_SALE_PRICE), _FLAGS)
 
 _PIN_CODE = re.compile(r"\b\d{6}\b")
 
@@ -123,8 +141,9 @@ def _first(pattern, text):
 
 
 # A line that starts a new labelled field ("MRP: 45", "Net Quantity - 500 g").
-_NEW_LABEL_LINE = re.compile(r"^\s*[^\W\d_][\w .()/]{0,30}\s*[:\-]\s*\S")
-_MAX_MAKER_LINES = 3  # name + address rarely needs more than three lines
+# The separator must be a colon, so "Gurugram - 122101" and "A) Unit-III" stay as address lines.
+_NEW_LABEL_LINE = re.compile(r"^\s*[^\W\d_][\w .()/]{0,30}:\s*\S")
+_MAX_MAKER_LINES = 5  # name + address; OCR and multi-unit labels spread it over several lines
 
 
 def find_manufacturer(text):
@@ -159,7 +178,16 @@ def find_net_quantity(text):
 
 
 def split_quantity(text):
-    """'Net Wt. 1,000 g' -> (Decimal('1000'), 'g'). Returns None if no number + unit."""
+    """'Net Wt. 1,000 g' -> (Decimal('1000'), 'g'). Returns None if no number + unit.
+    For a multipack, the total counts: '4 N x 125 g = 500 g' -> (500, 'g'), and
+    '4 x 125 g' with no printed total is worked out as 500 g."""
+    if "=" in text:
+        text = text.rsplit("=", 1)[1]
+    else:
+        pack = _MULTIPACK.search(text)
+        if pack:
+            count, amount, unit = pack.groups()
+            return Decimal(count) * Decimal(amount.replace(",", "")), unit.lower()
     match = _AMOUNT_AND_UNIT.search(text)
     if not match:
         return None
@@ -222,3 +250,19 @@ def find_country_of_origin(text):
 
 def has_pin_code(text):
     return bool(_PIN_CODE.search(text))
+
+
+def mentions_mrp(text):
+    return bool(_MRP_CAPTION.search(text))
+
+
+def mentions_mfg_date(text):
+    return bool(_MFG_CAPTION.search(text))
+
+
+def mentions_net_quantity(text):
+    return bool(_QTY_CAPTION.search(text))
+
+
+def mentions_unit_sale_price(text):
+    return bool(_USP_CAPTION.search(text))

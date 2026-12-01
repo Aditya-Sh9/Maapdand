@@ -18,14 +18,22 @@ def _clean(token):
     return re.sub(r"[^\w]", "", token.lower())
 
 
-def read_words(img):
+# Tesseract page modes. The default (3) reads columns of paragraphs well but skips text inside
+# boxes, such as the empty "N. QTY: / MFD:" panel on a chip pack. Mode 11 hunts for scattered
+# words and finds those. We run both and merge what they find.
+PSM_PAGE = 3
+PSM_SPARSE = 11
+
+
+def read_words(img, psm=PSM_PAGE):
     """Run Tesseract on one preprocessed image.
     Returns (words, text). Each word is {text, conf (0..1), box (pixels), line}."""
     pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD
     # Tesseract looks for its language files in the folder named by this variable.
     os.environ["TESSDATA_PREFIX"] = str(settings.TESSDATA_DIR)
     data = pytesseract.image_to_data(
-        img, lang=settings.OCR_LANGUAGES, output_type=pytesseract.Output.DICT
+        img, lang=settings.OCR_LANGUAGES, output_type=pytesseract.Output.DICT,
+        config=f"--psm {psm}",
     )
     words = []
     for i, text in enumerate(data["text"]):
@@ -96,22 +104,32 @@ class OCRExtractor(BaseExtractor):
 
         for index, path in enumerate(source):
             prepared = preprocess(load_image(path))
-            words, text = read_words(prepared)
-            image_texts.append(text)
-            average = sum(w["conf"] for w in words) / len(words) if words else 0.0
+            page_words, page_text = read_words(prepared, PSM_PAGE)
+            sparse_words, sparse_text = read_words(prepared, PSM_SPARSE)
+            # Sparse text is appended so captions only it found (e.g. "MFD:") are visible to the rules.
+            image_texts.append(page_text + "\n" + sparse_text)
 
-            for name, found in text_extractor.extract(text).fields.items():
-                bbox, confidence = locate(found.value, words, prepared.size)
-                candidate = ExtractedValue(
-                    value=found.value,
-                    # If we could not pin the words down, fall back to the image average.
-                    confidence=round(confidence if confidence is not None else average, 2),
-                    bbox=bbox,
-                    image_index=index,
-                )
-                # A field found in any image counts; if several have it, keep the surest.
-                if name not in best or candidate.confidence > best[name].confidence:
-                    best[name] = candidate
+            found_by_page = set()
+            for words, text in ((page_words, page_text), (sparse_words, sparse_text)):
+                is_sparse = words is sparse_words
+                average = sum(w["conf"] for w in words) / len(words) if words else 0.0
+                for name, found in text_extractor.extract(text).fields.items():
+                    # The sparse pass reads in a jumbled order, so it only fills gaps the page pass left.
+                    if is_sparse and name in found_by_page:
+                        continue
+                    if not is_sparse:
+                        found_by_page.add(name)
+                    bbox, confidence = locate(found.value, words, prepared.size)
+                    candidate = ExtractedValue(
+                        value=found.value,
+                        # If we could not pin the words down, fall back to the image average.
+                        confidence=round(confidence if confidence is not None else average, 2),
+                        bbox=bbox,
+                        image_index=index,
+                    )
+                    # A field found in any image or pass counts; if several have it, keep the surest.
+                    if name not in best or candidate.confidence > best[name].confidence:
+                        best[name] = candidate
 
         return ExtractionResult(
             raw_text="\n\n".join(image_texts), fields=best, image_texts=image_texts
