@@ -1,0 +1,12 @@
+# Render "Blueprint": tells Render how to build and run the site (New + > Blueprint).
+services:
+  - type: web
+    name: maapdand
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true   # Render makes a random secret
+      - key: DEBUG
+        value: "0"

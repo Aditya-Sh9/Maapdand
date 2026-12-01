@@ -120,6 +120,26 @@ The bundled cases are synthetic labels that each break one rule. They prove the 
 - One rule is one small, plainly named function, registered by code. The database row only holds metadata, the on/off switch and severity.
 - The overall verdict is cautious: any Fail gives Fail, and any doubt gives Cannot determine.
 
+## Deployment
+
+The site needs the Tesseract OCR program installed on the server, so it ships with a `Dockerfile`
+(hosting only; local development still uses the venv and `runserver`). Tested target: **Render**.
+
+1. Push the repo to GitHub.
+2. On [render.com](https://render.com): **New +, Blueprint**, pick this repo. `render.yaml` creates a
+   Docker web service with a random `SECRET_KEY` and `DEBUG=0`. The first build takes a few minutes
+   (it installs Tesseract and downloads the English and Hindi language files).
+3. Open the `*.onrender.com` URL. Rules are seeded by the migrations that run at start-up.
+
+Environment variables (see `.env.example`): `SECRET_KEY` (required when `DEBUG=0`), `ALLOWED_HOSTS`,
+`DATA_DIR` (a persistent disk for the database and uploads), `TESSERACT_CMD`, `OCR_LANGUAGES`.
+
+Limits of the free tier: the disk is wiped on every redeploy and restart, so scan history and uploaded
+images do not survive; the service sleeps after 15 minutes idle (the first request then takes about
+a minute). Attach a persistent disk at `/data` and set `DATA_DIR=/data` to keep them. The Documents tab
+reads the gazette PDFs from `docs/reference/`, which are not in the repository, so it shows "File missing"
+on a fresh deployment.
+
 ## Limitations
 
 - Not a legal opinion. It checks what is visible on the label against the rules it knows.

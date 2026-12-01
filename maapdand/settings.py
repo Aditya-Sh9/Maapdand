@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,9 +30,23 @@ load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-only-insecure-key')
 
 # SECURITY WARNING: don't run with debug turned on in production!
+# Defaults to on for local work; the hosting platform sets DEBUG=0.
 DEBUG = os.environ.get('DEBUG', '1') == '1'
 
-ALLOWED_HOSTS = []
+# Refuse to start in production with the placeholder key (anyone could forge sessions).
+if not DEBUG and SECRET_KEY in ('dev-only-insecure-key', 'change-me', ''):
+    raise RuntimeError('Set a real SECRET_KEY in the environment when DEBUG=0.')
+
+# Comma-separated hostnames, e.g. "maapdand.onrender.com". Render also exposes its own
+# hostname as RENDER_EXTERNAL_HOSTNAME, which we add automatically.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()]
+_render_host = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
+if _render_host:
+    ALLOWED_HOSTS.append(_render_host)
+if DEBUG:
+    ALLOWED_HOSTS += ['localhost', '127.0.0.1', '[::1]']
+# Needed so form posts (upload, review) pass CSRF checks behind the platform's HTTPS proxy.
+CSRF_TRUSTED_ORIGINS = ['https://' + h for h in ALLOWED_HOSTS if not h.startswith(('localhost', '127.', '['))]
 
 
 # Application definition
@@ -54,6 +69,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves the collected static files (css, js, fonts) in production without nginx.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -85,10 +102,14 @@ WSGI_APPLICATION = 'maapdand.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+# DATA_DIR lets a host put the database and uploads on a persistent disk (e.g. /data).
+# Left unset, everything stays inside the project folder as before.
+DATA_DIR = Path(os.environ.get('DATA_DIR', BASE_DIR))
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': DATA_DIR / 'db.sqlite3',
     }
 }
 
@@ -130,6 +151,21 @@ USE_TZ = True
 STATIC_URL = 'static/'
 # Project-wide CSS, JS, fonts and vendored libraries (no CDN, so the demo works offline).
 STATICFILES_DIRS = [BASE_DIR / 'static']
+# `collectstatic` gathers every static file here; WhiteNoise serves it.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    # Plain WhiteNoise storage: the templates already cache-bust with the static_v tag.
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
+
+# Production-only security settings (the platform terminates HTTPS and forwards the request).
+if not DEBUG and 'test' not in sys.argv:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', '1') == '1'
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600  # short while testing; raise once the site is stable
 
 
 # Email
@@ -143,10 +179,12 @@ MAILERS = {
 
 # Uploaded label images
 # OCR: where Tesseract is installed, and which languages to read (English + Hindi).
-TESSERACT_CMD = os.environ.get('TESSERACT_CMD', r'C:\Program Files\Tesseract-OCR\tesseract.exe')
+# Windows has a fixed install path; on Linux (the host) the program is simply on the PATH.
+_DEFAULT_TESSERACT = r'C:\Program Files\Tesseract-OCR\tesseract.exe' if os.name == 'nt' else 'tesseract'
+TESSERACT_CMD = os.environ.get('TESSERACT_CMD', _DEFAULT_TESSERACT)
 OCR_LANGUAGES = os.environ.get('OCR_LANGUAGES', 'eng+hin')
 # Language files live inside the project so no admin rights are needed to add Hindi.
 TESSDATA_DIR = BASE_DIR / 'tessdata'
 
 MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = DATA_DIR / 'media'

@@ -8,6 +8,9 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 TARGET_WIDTH = 2000
 # Longest side below this (pixels) means the text is too small to read. A starting guess; tune on real labels.
 MIN_SIDE_PX = 800
+# Larger photos are shrunk to this longest side before OCR. Tesseract gains nothing from 6000 px
+# phone shots, and they would use too much memory and time on a small server.
+MAX_SIDE_PX = 4000
 # Edge-variance below this means the photo is blurry. Also a guess to tune on real labels.
 MIN_SHARPNESS = 60.0
 
@@ -19,8 +22,11 @@ def load_image(path):
 
 
 def preprocess(img):
-    """Grayscale -> enlarge if small -> stretch contrast -> sharpen. Returns a new image."""
+    """Grayscale -> shrink if huge -> enlarge if small -> stretch contrast -> sharpen. Returns a new image."""
     gray = ImageOps.grayscale(img)
+    if max(gray.size) > MAX_SIDE_PX:
+        scale = MAX_SIDE_PX / max(gray.size)
+        gray = gray.resize((int(gray.width * scale), int(gray.height * scale)), Image.LANCZOS)
     if gray.width < TARGET_WIDTH:
         scale = TARGET_WIDTH / gray.width
         gray = gray.resize((TARGET_WIDTH, int(gray.height * scale)), Image.LANCZOS)
