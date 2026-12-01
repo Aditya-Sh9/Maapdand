@@ -10,7 +10,7 @@ TARGET_WIDTH = 2000
 MIN_SIDE_PX = 800
 # Larger photos are shrunk to this longest side before OCR. Tesseract gains nothing from 6000 px
 # phone shots, and they would use too much memory and time on a small server.
-MAX_SIDE_PX = 4000
+MAX_SIDE_PX = 3000
 # Edge-variance below this means the photo is blurry. Also a guess to tune on real labels.
 MIN_SHARPNESS = 60.0
 

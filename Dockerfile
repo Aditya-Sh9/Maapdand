@@ -3,7 +3,9 @@
 # plain Python host cannot do.
 FROM python:3.14-slim
 
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# OMP_THREAD_LIMIT=1: Tesseract otherwise starts several threads that fight over the one small
+# CPU a free host gives us, which makes OCR slower and uses more memory.
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OMP_THREAD_LIMIT=1
 
 # tesseract-ocr = the OCR program; curl is only used below to fetch the language files.
 RUN apt-get update \
@@ -26,5 +28,6 @@ COPY . .
 RUN SECRET_KEY=build-only-key DEBUG=0 python manage.py collectstatic --noinput
 
 # Create/upgrade the database tables (this also seeds the rules), then start the web server.
-# The long timeout is for OCR on several photos in one request.
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn maapdand.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 2 --timeout 180"]
+# One worker (a free host has 512 MB of memory) with two threads; the long timeout is for
+# OCR on several photos in one request.
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn maapdand.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 1 --threads 2 --timeout 300"]

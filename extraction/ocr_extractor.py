@@ -9,6 +9,7 @@ import pytesseract
 from django.conf import settings
 
 from .base import BaseExtractor, ExtractedValue, ExtractionResult
+from .parsers import mentions_mfg_date, mentions_mrp, mentions_net_quantity
 from .preprocess import load_image, preprocess
 from .text_extractor import TextExtractor
 
@@ -94,6 +95,16 @@ def locate(value, words, image_size):
     return bbox, sum(w["conf"] for w in best) / len(best)
 
 
+def _caption_missing(text):
+    """True if the text neither has nor mentions one of: net quantity, mfg date, MRP."""
+    found = TextExtractor().extract(text).fields
+    return not (
+        ("net_quantity" in found or mentions_net_quantity(text))
+        and ("mfg_date" in found or mentions_mfg_date(text))
+        and ("mrp" in found or mentions_mrp(text))
+    )
+
+
 class OCRExtractor(BaseExtractor):
     """`source` is a list of image file paths (one product = one or more images)."""
 
@@ -105,7 +116,12 @@ class OCRExtractor(BaseExtractor):
         for index, path in enumerate(source):
             prepared = preprocess(load_image(path))
             page_words, page_text = read_words(prepared, PSM_PAGE)
-            sparse_words, sparse_text = read_words(prepared, PSM_SPARSE)
+            # The slow second pass is only worth it when a caption the rules care about (quantity,
+            # manufacture date, MRP) is neither found nor even mentioned by the first pass.
+            if _caption_missing(page_text):
+                sparse_words, sparse_text = read_words(prepared, PSM_SPARSE)
+            else:
+                sparse_words, sparse_text = [], ""
             # Sparse text is appended so captions only it found (e.g. "MFD:") are visible to the rules.
             image_texts.append(page_text + "\n" + sparse_text)
 
